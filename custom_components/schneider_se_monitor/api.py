@@ -560,6 +560,11 @@ class SEMonitorRealtime:
                 last_frame = time.monotonic()
                 self._session_had_data = True
                 self.last_data = RealtimeData.from_payload(data.get("payload") or {})
+                _LOGGER.debug(
+                    "SE-Monitor realtime frame received: epoch=%s consumption=%s",
+                    self.last_data.epoch,
+                    self.last_data.consumption,
+                )
                 self.first_data.set()
                 self._set_connected(True)
                 self._on_data(self.last_data)
