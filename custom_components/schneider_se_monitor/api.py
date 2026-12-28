@@ -508,8 +508,17 @@ class SEMonitorRealtime:
         """Run one websocket session. Returns True if it delivered realtime data."""
         self._session_had_data = False
         self._last_error = "no data from monitor"
+
+        # Stage 1: Authentication
+        _LOGGER.debug("SE-Monitor WS DIAG: authentication START")
         token = await self._auth.async_get_id_token()
+        _LOGGER.debug("SE-Monitor WS DIAG: authentication COMPLETE")
+
         renew_at = _jwt_exp(token) - TOKEN_REFRESH_MARGIN if _jwt_exp(token) else None
+
+        # Stage 2: WebSocket connection
+        _LOGGER.debug("SE-Monitor WS DIAG: websocket connection START")
+
         try:
             async with self._session.ws_connect(
                 self.url,
@@ -517,10 +526,20 @@ class SEMonitorRealtime:
                 heartbeat=30,
                 timeout=aiohttp.ClientWSTimeout(ws_close=10),
             ) as ws:
-                return await self._session_loop(ws, renew_at)
+                _LOGGER.debug("SE-Monitor WS DIAG: websocket connection ESTABLISHED")
+
+                # Stage 3: Realtime frame processing
+                _LOGGER.debug("SE-Monitor WS DIAG: session loop START")
+                result = await self._session_loop(ws, renew_at)
+                _LOGGER.debug(
+                    "SE-Monitor WS DIAG: session loop EXIT result=%s",
+                    result,
+                )
+                return result
+
         except aiohttp.WSServerHandshakeError as err:
             if err.status in (401, 403):
-                self._auth.invalidate()  # next attempt refreshes; refresh raises if login is dead
+                self._auth.invalidate()
             raise
 
     async def _session_loop(self, ws: aiohttp.ClientWebSocketResponse, renew_at: float | None) -> bool:
