@@ -559,9 +559,22 @@ class SEMonitorRealtime:
             wait = remaining
             if renew_at:
                 wait = max(min(wait, renew_at - time.time()), 0.5)
+
+            _LOGGER.debug(
+                "SE-Monitor WS DIAG: receive START wait=%.2f remaining=%.2f",
+                wait,
+                remaining,
+            )
+
             try:
                 msg = await ws.receive(timeout=wait)
+
+                _LOGGER.debug(
+                    "SE-Monitor WS DIAG: receive COMPLETE type=%s",
+                    msg.type,
+                )
             except TimeoutError:
+                _LOGGER.debug("SE-Monitor WS DIAG: receive TIMEOUT")
                 continue  # loop re-checks the renewal and no-data deadlines
             if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING):
                 self._last_error = "server closed the connection"
