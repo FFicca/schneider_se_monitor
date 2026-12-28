@@ -27,6 +27,38 @@ from .coordinator import SEMonitorEnergyCoordinator, SEMonitorRealtimeCoordinato
 
 _LOGGER = logging.getLogger(__name__)
 
+async def _monitor_ws_task(task: asyncio.Task, site_id: int) -> None:
+    """Periodically report WebSocket task health for debugging."""
+    while True:
+        await asyncio.sleep(60)
+
+        if task.done():
+            if task.cancelled():
+                _LOGGER.warning(
+                    "SE-Monitor websocket task %s CANCELLED", site_id
+                )
+            else:
+                exc = task.exception()
+                _LOGGER.warning(
+                    "SE-Monitor websocket task %s FINISHED exception=%r",
+                    site_id,
+                    exc,
+                )
+            return
+
+        stack = task.get_stack(limit=1)
+        location = "unknown"
+
+        if stack:
+            frame = stack[-1]
+            location = f"{frame.f_code.co_name}:{frame.f_lineno}"
+
+        _LOGGER.debug(
+            "SE-Monitor websocket task %s RUNNING location=%s",
+            site_id,
+            location,
+        )
+
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
 
@@ -85,7 +117,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: SEMonitorConfigEntry) ->
     entry.runtime_data = SEMonitorData(
         site, appliances, client, realtime_coordinator, energy_coordinator
     )
-    entry.async_create_background_task(hass, ws.run(), f"se_monitor_ws_{site_id}")
+
+    ws_task = entry.async_create_background_task(
+        hass, ws.run(), f"se_monitor_ws_{site_id}"
+    )
+
+    entry.async_create_background_task(
+        hass,
+        _monitor_ws_task(ws_task, site_id),
+        f"se_monitor_ws_diagnostic_{site_id}",
+    )
+    
     entry.async_on_unload(energy_coordinator.async_add_listener(_persist_refresh_token))
     # The first realtime frame usually arrives within a few seconds; wait briefly so the
     # power sensor starts with a value, but never block setup on it.
