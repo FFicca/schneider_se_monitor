@@ -548,17 +548,18 @@ class SEMonitorRealtime:
         # The server keeps sending status/info messages while the monitor is offline, so
         # measure silence from the last realtime frame, not from the last message.
         last_frame = time.monotonic()
+        deadline = last_frame + self.NO_DATA_TIMEOUT
         while True:
             if renew_at and time.time() >= renew_at:
                 _LOGGER.debug("Reconnecting realtime websocket to renew token")
                 self._renewing = True
                 return self._session_had_data
-            remaining = self.NO_DATA_TIMEOUT - (time.monotonic() - last_frame)
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise SEMonitorConnectionError(f"no realtime data for {self.NO_DATA_TIMEOUT:g} s")
             wait = remaining
             if renew_at:
-                wait = max(min(wait, renew_at - time.time()), 0.5)
+                wait = min(wait, max(renew_at - time.time(), 0.01))
 
             _LOGGER.debug(
                 "SE-Monitor WS DIAG: receive START wait=%.2f remaining=%.2f",
@@ -567,15 +568,23 @@ class SEMonitorRealtime:
             )
 
             try:
-                msg = await ws.receive(timeout=wait)
+                async with asyncio.timeout_at(
+                    min(deadline, time.monotonic() + wait)
+                ):
+                    msg = await ws.receive()
 
                 _LOGGER.debug(
                     "SE-Monitor WS DIAG: receive COMPLETE type=%s",
                     msg.type,
                 )
+
             except TimeoutError:
-                _LOGGER.debug("SE-Monitor WS DIAG: receive TIMEOUT")
-                continue  # loop re-checks the renewal and no-data deadlines
+                _LOGGER.debug(
+                    "SE-Monitor WS DIAG: receive TIMEOUT remaining=%.2f",
+                    deadline - time.monotonic(),
+                )
+                continue  # Recheck inactivity and token-renewal deadlines
+
             if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING):
                 self._last_error = "server closed the connection"
                 return self._session_had_data
@@ -590,6 +599,7 @@ class SEMonitorRealtime:
             mtype = data.get("type")
             if mtype == "realtime_update":
                 last_frame = time.monotonic()
+                deadline = last_frame + self.NO_DATA_TIMEOUT
                 self._session_had_data = True
                 self.last_data = RealtimeData.from_payload(data.get("payload") or {})
                 _LOGGER.debug(
