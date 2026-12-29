@@ -108,6 +108,26 @@ def _remove_appliance_registry_entries(
         device_registry.async_remove_device(device.id)
 
 
+@callback
+def _remove_realtime_registry_entries(
+    hass: HomeAssistant, entry: SEMonitorConfigEntry
+) -> None:
+    """Remove this entry's site-level realtime sensors from the entity registry."""
+    site_id = str(entry.data[CONF_SITE_ID])
+    realtime_unique_ids = {
+        f"{site_id}_power",
+        f"{site_id}_solar_power",
+    }
+    entity_registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if (
+            entity.platform == DOMAIN
+            and entity.domain == "sensor"
+            and entity.unique_id in realtime_unique_ids
+        ):
+            entity_registry.async_remove(entity.entity_id)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: SEMonitorConfigEntry) -> bool:
     """Set up SE-Monitor from a config entry."""
     session = async_get_clientsession(hass)
@@ -181,6 +201,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SEMonitorConfigEntry) ->
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     if not enable_appliances:
         _remove_appliance_registry_entries(hass, entry)
+    if not enable_realtime:
+        _remove_realtime_registry_entries(hass, entry)
 
     options = dict(entry.options)
 

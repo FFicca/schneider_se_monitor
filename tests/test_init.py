@@ -202,6 +202,196 @@ async def test_setup_option_combinations(
     ) is (enable_realtime and enable_appliances)
 
 
+async def test_realtime_option_cleanup_and_reenable(hass: HomeAssistant):
+    """Remove only site realtime entities while disabled and restore them on re-enable."""
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.schneider_se_monitor.coordinator import (
+        SEMonitorRealtimeCoordinator,
+    )
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="12345",
+        data={"refresh_token": "rt", "site_id": 12345},
+        options={
+            CONF_ENABLE_REALTIME: True,
+            CONF_ENABLE_APPLIANCES: True,
+        },
+    )
+    entry.add_to_hass(hass)
+    site = api._site({**SITE, "has_solar": True})
+    usage = api.EnergyUsage("2026-11-24", 12.5, 12.5, 0.0, 12.5, {101: 1.25})
+    month = api.EnergyUsage("2026-11-01", 300.0, 300.0, 0.0, 300.0, {})
+    appliances = [api.Appliance.from_api(a) for a in APPLIANCES]
+    run_calls = []
+    stopped_events = []
+    shutdown_calls = []
+    original_shutdown = SEMonitorRealtimeCoordinator.async_shutdown
+
+    async def counting_shutdown(coordinator):
+        shutdown_calls.append(coordinator)
+        await original_shutdown(coordinator)
+
+    async def fake_run(realtime):
+        run_calls.append(realtime)
+        stopped = asyncio.Event()
+        stopped_events.append(stopped)
+        realtime.last_data = api.RealtimeData.from_payload(
+            {
+                "epoch": len(run_calls),
+                "consumption": 693.8,
+                "devices": [{"appliance_id": 101, "w": 150.5}],
+            }
+        )
+        realtime.first_data.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    with (
+        patch(
+            f"{P}.SEMonitorClient.async_get_site",
+            AsyncMock(return_value=site),
+        ),
+        patch(
+            f"{P}.SEMonitorClient.async_get_appliances",
+            AsyncMock(return_value=appliances),
+        ),
+        patch(
+            f"{P}.coordinator.SEMonitorClient.async_get_energy_usage",
+            AsyncMock(side_effect=[[usage], [month]] * 3),
+        ),
+        patch(
+            f"{P}.coordinator.SEMonitorRealtimeCoordinator.async_shutdown",
+            counting_shutdown,
+        ),
+        patch(f"{P}.SEMonitorRealtime.run", fake_run),
+        patch(f"{P}.coordinator.datetime") as coordinator_datetime,
+    ):
+        coordinator_datetime.now.return_value = dt.datetime(2026, 11, 24, 12, 0)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        entity_registry = er.async_get(hass)
+        device_registry = dr.async_get(hass)
+        other_entry = MockConfigEntry(
+            domain=DOMAIN,
+            unique_id="77777",
+            data={"refresh_token": "rt", "site_id": 77777},
+        )
+        other_entry.add_to_hass(hass)
+        other_site_entity = entity_registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            "77777_power",
+            config_entry=other_entry,
+        )
+        initial_unique_ids = {
+            entity.unique_id
+            for entity in er.async_entries_for_config_entry(
+                entity_registry, entry.entry_id
+            )
+        }
+        untracked_site_entity = entity_registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            "99999_power",
+            config_entry=entry,
+        )
+        realtime_unique_ids = {"12345_power", "12345_solar_power"}
+        historical_unique_ids = {
+            "12345_energy_today",
+            "12345_import_today",
+            "12345_export_today",
+            "12345_energy_month",
+            "12345_101_energy_today",
+            "12345_102_energy_today",
+            "12345_103_energy_today",
+        }
+        assert realtime_unique_ids.issubset(initial_unique_ids)
+        assert historical_unique_ids.issubset(initial_unique_ids)
+        main_device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, "12345"), entry.entry_id
+        )
+        assert main_device is not None
+        realtime_coordinator = entry.runtime_data.realtime
+        assert realtime_coordinator is not None
+
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                CONF_ENABLE_REALTIME: False,
+                CONF_ENABLE_APPLIANCES: True,
+            },
+        )
+        await hass.async_block_till_done()
+        await stopped_events[0].wait()
+
+        disabled_unique_ids = {
+            entity.unique_id
+            for entity in er.async_entries_for_config_entry(
+                entity_registry, entry.entry_id
+            )
+        }
+        assert not realtime_unique_ids.intersection(disabled_unique_ids)
+        assert historical_unique_ids.issubset(disabled_unique_ids)
+        assert "99999_power" in disabled_unique_ids
+        assert entity_registry.async_get(other_site_entity.entity_id) is other_site_entity
+        assert (
+            entity_registry.async_get(untracked_site_entity.entity_id)
+            is untracked_site_entity
+        )
+        assert {
+            "12345_101_power",
+            "12345_101_on",
+        }.issubset(disabled_unique_ids)
+        assert device_registry.async_get(main_device.id) is main_device
+        assert realtime_coordinator._shutdown_requested
+        assert shutdown_calls == [realtime_coordinator]
+        assert len(run_calls) == 1
+
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                CONF_ENABLE_REALTIME: True,
+                CONF_ENABLE_APPLIANCES: True,
+            },
+        )
+        await hass.async_block_till_done()
+        reenabled_coordinator = entry.runtime_data.realtime
+        assert reenabled_coordinator is not None
+        assert reenabled_coordinator is not realtime_coordinator
+
+        reenabled_unique_ids = {
+            entity.unique_id
+            for entity in er.async_entries_for_config_entry(
+                entity_registry, entry.entry_id
+            )
+        }
+        assert reenabled_unique_ids == initial_unique_ids | {"99999_power"}
+        assert len(run_calls) == 2
+        assert (
+            len(
+                [
+                    entity
+                    for entity in er.async_entries_for_config_entry(
+                        entity_registry, entry.entry_id
+                    )
+                    if entity.unique_id == "12345_power"
+                ]
+            )
+            == 1
+        )
+
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+        await stopped_events[1].wait()
+        assert shutdown_calls == [realtime_coordinator, reenabled_coordinator]
+
+
 async def test_options_flow_stores_options_and_reloads(hass: HomeAssistant):
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -312,13 +502,17 @@ async def test_appliance_registry_cleanup_and_reenable(hass: HomeAssistant):
             )
         }
         site_entity_ids = {
-            "12345_power",
             "12345_energy_today",
             "12345_import_today",
             "12345_energy_month",
         }
-        assert site_entity_ids.issubset(original_entry_entities)
-        appliance_entity_ids = original_entry_entities - site_entity_ids
+        realtime_site_entity_ids = {"12345_power"}
+        assert (site_entity_ids | realtime_site_entity_ids).issubset(
+            original_entry_entities
+        )
+        appliance_entity_ids = (
+            original_entry_entities - site_entity_ids - realtime_site_entity_ids
+        )
         assert appliance_entity_ids
 
         fridge_device = device_registry.async_get_device_by_identifier(
