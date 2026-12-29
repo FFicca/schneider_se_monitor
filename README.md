@@ -92,6 +92,18 @@ the steps above.
 The link in the dialog can be used only once. If a login fails, close the
 dialog and start again to get a new link.
 
+## Options
+
+Open **Settings → Devices & Services → Schneider SE-Monitor → Configure** to
+enable or disable realtime monitoring and detected-appliance entities
+independently. Both are enabled by default. Disabling realtime stops the
+websocket and live power entities; disabling detected appliances stops
+appliance discovery and individual appliance entities. Site-level historical
+energy monitoring continues in either case. Turning off detected appliances
+also removes their Home Assistant registry entries and devices; entity
+customizations such as renamed entities may be lost. Re-enabling the option
+recreates the detected appliance entities.
+
 ## Known limitations
 
 - Energy totals come from 15-minute intervals, so the daily and monthly

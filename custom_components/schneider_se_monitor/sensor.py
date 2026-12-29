@@ -15,10 +15,14 @@ from homeassistant.components.sensor import (
 from homeassistant.const import UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity, DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import (
+    CoordinatorEntity,
+    DataUpdateCoordinator,
+)
 
 from . import SEMonitorConfigEntry
 from .api import Appliance, RealtimeData, Site
+from .const import CONF_ENABLE_APPLIANCES, CONF_ENABLE_REALTIME
 from .coordinator import EnergyData
 from .entity import appliance_device_info, site_device_info
 
@@ -83,19 +87,26 @@ async def async_setup_entry(
     """Set up sensors."""
     data = entry.runtime_data
     has_solar = data.site.has_solar
-    entities: list[SEMonitorSensor] = [
-        SEMonitorSensor(data.realtime, data.site, desc)
-        for desc in REALTIME_SENSORS
-        if has_solar or not desc.solar_only
-    ]
+    entities: list[SensorEntity] = []
+    enable_realtime = entry.options.get(CONF_ENABLE_REALTIME, True)
+    if enable_realtime and data.realtime is not None:
+        entities.extend(
+            SEMonitorSensor(data.realtime, data.site, desc)
+            for desc in REALTIME_SENSORS
+            if has_solar or not desc.solar_only
+        )
     entities += [
         SEMonitorSensor(data.energy, data.site, desc)
         for desc in ENERGY_SENSORS
         if has_solar or not desc.solar_only
     ]
-    for appliance in data.appliances:
-        entities.append(SEMonitorDevicePowerSensor(data.realtime, data.site, appliance))
-        entities.append(SEMonitorDeviceEnergySensor(data.energy, data.site, appliance))
+    if entry.options.get(CONF_ENABLE_APPLIANCES, True):
+        for appliance in data.appliances:
+            if enable_realtime and data.realtime is not None:
+                entities.append(
+                    SEMonitorDevicePowerSensor(data.realtime, data.site, appliance)
+                )
+            entities.append(SEMonitorDeviceEnergySensor(data.energy, data.site, appliance))
     async_add_entities(entities)
 
 

@@ -8,6 +8,8 @@ MANUFACTURER = "Schneider Electric"
 CONF_REFRESH_TOKEN = "refresh_token"
 CONF_SITE_ID = "site_id"
 CONF_REDIRECT_URL = "redirect_url"
+CONF_ENABLE_REALTIME = "enable_realtime"
+CONF_ENABLE_APPLIANCES = "enable_appliances"
 
 REALTIME_UPDATE_INTERVAL = timedelta(seconds=10)
 REALTIME_STALE_AFTER = 180  # seconds without a websocket frame before power goes unavailable

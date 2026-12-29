@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta
 import logging
 import time
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
@@ -22,7 +22,12 @@ from .api import (
     SEMonitorRealtime,
     Site,
 )
-from .const import APPLIANCE_CHECK_INTERVAL, ENERGY_UPDATE_INTERVAL, REALTIME_STALE_AFTER, REALTIME_UPDATE_INTERVAL
+from .const import (
+    APPLIANCE_CHECK_INTERVAL,
+    ENERGY_UPDATE_INTERVAL,
+    REALTIME_STALE_AFTER,
+    REALTIME_UPDATE_INTERVAL,
+)
 
 if TYPE_CHECKING:
     from . import SEMonitorConfigEntry
@@ -84,6 +89,7 @@ class SEMonitorEnergyCoordinator(DataUpdateCoordinator[EnergyData]):
         client: SEMonitorClient,
         site: Site,
         appliance_ids: set[int],
+        appliances_enabled: bool,
     ) -> None:
         """Initialize."""
         super().__init__(
@@ -97,10 +103,13 @@ class SEMonitorEnergyCoordinator(DataUpdateCoordinator[EnergyData]):
         self.site = site
         self._tz = ZoneInfo(site.timezone)
         self._appliance_ids = appliance_ids
+        self._appliances_enabled = appliances_enabled
         self._appliances_checked = time.monotonic()
 
     async def _async_check_appliances(self) -> None:
         """Reload the entry when the monitor detects (or drops) a device."""
+        if not self._appliances_enabled:
+            return
         if time.monotonic() - self._appliances_checked < APPLIANCE_CHECK_INTERVAL:
             return
         self._appliances_checked = time.monotonic()

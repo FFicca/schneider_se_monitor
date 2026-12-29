@@ -35,6 +35,17 @@
       "wrong_account": "You logged in with a different account than the one this entry was set up with."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "SE-Monitor options",
+        "data": {
+          "enable_realtime": "Enable realtime monitoring",
+          "enable_appliances": "Enable detected appliances"
+        }
+      }
+    }
+  },
   "entity": {
     "sensor": {
       "power": {

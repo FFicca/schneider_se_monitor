@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
-
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     SelectOptionDict,
@@ -27,7 +32,14 @@ from .api import (
     exchange_code,
     parse_redirect_url,
 )
-from .const import CONF_REDIRECT_URL, CONF_REFRESH_TOKEN, CONF_SITE_ID, DOMAIN
+from .const import (
+    CONF_ENABLE_APPLIANCES,
+    CONF_ENABLE_REALTIME,
+    CONF_REDIRECT_URL,
+    CONF_REFRESH_TOKEN,
+    CONF_SITE_ID,
+    DOMAIN,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,6 +50,12 @@ class SEMonitorConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for SE-Monitor."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Return the options flow for this config entry."""
+        return SEMonitorOptionsFlow()
 
     def __init__(self) -> None:
         """Initialize."""
@@ -132,3 +150,30 @@ class SEMonitorConfigFlow(ConfigFlow, domain=DOMAIN):
                     entry, data_updates={CONF_REFRESH_TOKEN: self._refresh_token}
                 )
         return self._show_login_form("reauth_confirm", errors)
+
+
+class SEMonitorOptionsFlow(OptionsFlow):
+    """Handle SE-Monitor options."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Manage integration options."""
+        if user_input is not None:
+            return self.async_create_entry(title="", data=user_input)
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_ENABLE_REALTIME,
+                        default=self.config_entry.options.get(CONF_ENABLE_REALTIME, True),
+                    ): bool,
+                    vol.Required(
+                        CONF_ENABLE_APPLIANCES,
+                        default=self.config_entry.options.get(CONF_ENABLE_APPLIANCES, True),
+                    ): bool,
+                }
+            ),
+        )

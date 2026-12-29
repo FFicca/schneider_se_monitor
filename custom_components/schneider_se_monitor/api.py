@@ -8,13 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import Callable
-from dataclasses import dataclass, field
 import hashlib
 import json
 import logging
 import secrets
 import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -469,14 +469,22 @@ class SEMonitorRealtime:
             except asyncio.CancelledError:
                 raise
             except SEMonitorAuthError as err:
-                self._set_connected(False, str(err))
+                self._set_connected(False, "authentication failed")
                 if self._on_auth_error:
                     self._on_auth_error(err)
                 return
             except Exception as err:  # noqa: BLE001 - keep the loop alive whatever happens
                 got_data = got_data or self._session_had_data
-                _LOGGER.debug("SE-Monitor realtime connection ended: %r", err)
-                self._last_error = str(err) or type(err).__name__
+                _LOGGER.debug(
+                    "SE-Monitor realtime connection ended (%s)", type(err).__name__
+                )
+                error = str(err)
+                self._last_error = (
+                    error
+                    if isinstance(err, SEMonitorConnectionError)
+                    and error.startswith("no realtime data for ")
+                    else "connection error"
+                )
             if self._renewing:
                 self._renewing = False  # planned token renewal: reconnect right away
                 continue
@@ -509,15 +517,9 @@ class SEMonitorRealtime:
         self._session_had_data = False
         self._last_error = "no data from monitor"
 
-        # Stage 1: Authentication
-        _LOGGER.debug("SE-Monitor WS DIAG: authentication START")
         token = await self._auth.async_get_id_token()
-        _LOGGER.debug("SE-Monitor WS DIAG: authentication COMPLETE")
 
         renew_at = _jwt_exp(token) - TOKEN_REFRESH_MARGIN if _jwt_exp(token) else None
-
-        # Stage 2: WebSocket connection
-        _LOGGER.debug("SE-Monitor WS DIAG: websocket connection START")
 
         try:
             async with self._session.ws_connect(
@@ -526,16 +528,7 @@ class SEMonitorRealtime:
                 heartbeat=30,
                 timeout=aiohttp.ClientWSTimeout(ws_close=10),
             ) as ws:
-                _LOGGER.debug("SE-Monitor WS DIAG: websocket connection ESTABLISHED")
-
-                # Stage 3: Realtime frame processing
-                _LOGGER.debug("SE-Monitor WS DIAG: session loop START")
-                result = await self._session_loop(ws, renew_at)
-                _LOGGER.debug(
-                    "SE-Monitor WS DIAG: session loop EXIT result=%s",
-                    result,
-                )
-                return result
+                return await self._session_loop(ws, renew_at)
 
         except aiohttp.WSServerHandshakeError as err:
             if err.status in (401, 403):
@@ -561,28 +554,12 @@ class SEMonitorRealtime:
             if renew_at:
                 wait = min(wait, max(renew_at - time.time(), 0.01))
 
-            _LOGGER.debug(
-                "SE-Monitor WS DIAG: receive START wait=%.2f remaining=%.2f",
-                wait,
-                remaining,
-            )
-
             try:
                 async with asyncio.timeout_at(
                     min(deadline, time.monotonic() + wait)
                 ):
                     msg = await ws.receive()
-
-                _LOGGER.debug(
-                    "SE-Monitor WS DIAG: receive COMPLETE type=%s",
-                    msg.type,
-                )
-
             except TimeoutError:
-                _LOGGER.debug(
-                    "SE-Monitor WS DIAG: receive TIMEOUT remaining=%.2f",
-                    deadline - time.monotonic(),
-                )
                 continue  # Recheck inactivity and token-renewal deadlines
 
             if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING):
@@ -602,17 +579,8 @@ class SEMonitorRealtime:
                 deadline = last_frame + self.NO_DATA_TIMEOUT
                 self._session_had_data = True
                 self.last_data = RealtimeData.from_payload(data.get("payload") or {})
-                _LOGGER.debug(
-                    "SE-Monitor realtime frame received: epoch=%s consumption=%s",
-                    self.last_data.epoch,
-                    self.last_data.consumption,
-                )
                 self.first_data.set()
                 self._set_connected(True)
                 self._on_data(self.last_data)
             elif mtype in ("error", "unauthorized"):
                 raise SEMonitorConnectionError(f"realtime error: {data.get('payload')}")
-            else:
-                _LOGGER.debug(
-                    "SE-Monitor ws %s: %s", mtype, (data.get("payload") or {}).get("message")
-                )

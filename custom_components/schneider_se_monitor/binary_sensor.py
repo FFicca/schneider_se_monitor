@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity, DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import (
+    CoordinatorEntity,
+    DataUpdateCoordinator,
+)
 
 from . import SEMonitorConfigEntry
 from .api import Appliance, RealtimeData, Site
+from .const import CONF_ENABLE_APPLIANCES, CONF_ENABLE_REALTIME
 from .entity import appliance_device_info
 
 
@@ -19,6 +26,12 @@ async def async_setup_entry(
 ) -> None:
     """Set up one on/off sensor per detected device."""
     data = entry.runtime_data
+    if not entry.options.get(CONF_ENABLE_REALTIME, True) or not entry.options.get(
+        CONF_ENABLE_APPLIANCES, True
+    ):
+        return
+    if data.realtime is None:
+        return
     async_add_entities(
         SEMonitorDeviceOnSensor(data.realtime, data.site, appliance) for appliance in data.appliances
     )
